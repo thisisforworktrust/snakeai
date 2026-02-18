@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Snake VS AI</title>
+    <title>Snake AI - Optimized Learning</title>
     <style>
         :root {
             --bg-color: #2c3e50;
@@ -77,6 +77,8 @@
             margin-top: 10px;
             display: flex;
             gap: 10px;
+            justify-content: center;
+            align-items: center;
         }
 
         button {
@@ -91,7 +93,6 @@
         }
 
         button:hover { background: #dfe6e9; transform: translateY(-1px); }
-        button:active { transform: translateY(0); }
 
         .legend {
             margin-top: 5px;
@@ -101,12 +102,14 @@
             gap: 15px;
         }
         .dot { width: 8px; height: 8px; display: inline-block; border-radius: 50%; }
+        
+        #epsilonDisplay { font-size: 0.8rem; color: #7f8c8d; margin-left: 10px; }
     </style>
 </head>
 <body>
 
     <div class="game-container">
-        <h1>Human vs AI (Auto-Save)</h1>
+        <h1>Snake AI - Smart Version</h1>
         
         <div class="scoreboard">
             <span class="score-human">YOU: <span id="humanScore">0</span></span>
@@ -124,9 +127,10 @@
         </div>
 
         <div class="controls">
-            <button onclick="wipeBrain()" style="color: #c0392b; border-color: #e74c3c;">Wipe Memory & Reset</button>
+            <button onclick="wipeBrain()" style="color: #c0392b; border-color: #e74c3c;">Wipe Memory</button>
+            <span id="epsilonDisplay">Randomness: 20%</span>
         </div>
-        <div style="font-size: 0.7rem; color: #999; margin-top: 5px;">*Brain saves automatically after every round</div>
+        <div style="font-size: 0.7rem; color: #999; margin-top: 5px;">*Brain auto-saves. Reload to continue.</div>
     </div>
 
     <script>
@@ -135,15 +139,16 @@
         const gridSize = 25; 
         const tileCount = canvas.width / gridSize;
         const statusMsg = document.getElementById('statusMsg');
+        const epsilonDisplay = document.getElementById('epsilonDisplay');
 
-        // AI Variables
+        // --- AI VARIABLES ---
         let qTable = {};
-        let epsilon = 0.2; 
+        let epsilon = 0.2; // Starts at 20%
         const learningRate = 0.5;
         const discountFactor = 0.9;
-        const STORAGE_KEY = 'snakeAutoSaveBrain_v1';
+        const STORAGE_KEY = 'snakeSmartBrain_v2';
 
-        // Game Variables
+        // --- GAME VARIABLES ---
         let gameRunning = true;
         let food = { x: 10, y: 10 };
         
@@ -162,7 +167,7 @@
             dead: false
         };
 
-        // Inputs
+        // --- INPUTS ---
         document.addEventListener('keydown', (e) => {
             if(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].indexOf(e.code) > -1) {
                 e.preventDefault();
@@ -175,38 +180,69 @@
             }
         });
 
-        // AI Logic
+        // --- AI BRAIN ---
+
+        // FIX #2: State now includes Direction (Velocity)
         function getAIState() {
             const head = ai.body[0];
+            
+            // 1. Food Direction
             const foodDir = [
                 food.y < head.y ? 1 : 0, 
                 food.x > head.x ? 1 : 0, 
                 food.y > head.y ? 1 : 0, 
                 food.x < head.x ? 1 : 0  
             ];
+
+            // 2. Dangers (Walls & Self only - Human ignored for learning stability as requested)
             const dangers = [
-                checkCollision({x: head.x, y: head.y - 1}) ? 1 : 0,
-                checkCollision({x: head.x + 1, y: head.y}) ? 1 : 0,
-                checkCollision({x: head.x, y: head.y + 1}) ? 1 : 0,
-                checkCollision({x: head.x - 1, y: head.y}) ? 1 : 0
+                checkDanger({x: head.x, y: head.y - 1}) ? 1 : 0,
+                checkDanger({x: head.x + 1, y: head.y}) ? 1 : 0,
+                checkDanger({x: head.x, y: head.y + 1}) ? 1 : 0,
+                checkDanger({x: head.x - 1, y: head.y}) ? 1 : 0
             ];
-            return foodDir.join('') + dangers.join('');
+
+            // 3. Current Direction (New!)
+            // [Up, Right, Down, Left]
+            const dir = [
+                ai.vel.x === 0 && ai.vel.y === -1 ? 1 : 0, // Moving Up
+                ai.vel.x === 1 && ai.vel.y === 0 ? 1 : 0,  // Moving Right
+                ai.vel.x === 0 && ai.vel.y === 1 ? 1 : 0,  // Moving Down
+                ai.vel.x === -1 && ai.vel.y === 0 ? 1 : 0  // Moving Left
+            ];
+
+            return foodDir.join('') + dangers.join('') + dir.join('');
         }
 
-        function checkCollision(pos) {
+        // FIX #3: Vision ignores human to prevent noise
+        function checkDanger(pos) {
+            // Wall
             if (pos.x < 0 || pos.x >= tileCount || pos.y < 0 || pos.y >= tileCount) return true;
+            // AI Self
             for(let part of ai.body) if(pos.x === part.x && pos.y === part.y) return true;
-            for(let part of human.body) if(pos.x === part.x && pos.y === part.y) return true;
+            // Note: Human is NOT here. The AI is training to be a perfect Snake player first.
             return false;
         }
 
         function getBestAction(state) {
             if (Math.random() < epsilon) return Math.floor(Math.random() * 4);
+            
             if (!qTable[state]) {
                 qTable[state] = [0,0,0,0];
                 return Math.floor(Math.random() * 4);
             }
-            return qTable[state].indexOf(Math.max(...qTable[state]));
+
+            // Fix for Tie-Breaking (Pick random among best)
+            const actions = qTable[state];
+            const maxVal = Math.max(...actions);
+            const bestMoves = [];
+            
+            actions.forEach((val, index) => {
+                if(val === maxVal) bestMoves.push(index);
+            });
+
+            // Pick a random one from the best options
+            return bestMoves[Math.floor(Math.random() * bestMoves.length)];
         }
 
         function trainAI(state, action, reward, nextState) {
@@ -216,15 +252,15 @@
             qTable[state][action] = current + learningRate * (reward + discountFactor * maxFuture - current);
         }
 
-        // Loop
+        // --- GAME LOOP ---
         function update() {
             if (!gameRunning) return;
 
-            // Update Human
+            // 1. Human Move
             human.vel = human.nextVel;
             let humanHead = { x: human.body[0].x + human.vel.x, y: human.body[0].y + human.vel.y };
 
-            // Update AI
+            // 2. AI Move Logic
             const stateOld = getAIState();
             const actionIdx = getBestAction(stateOld);
             
@@ -235,27 +271,40 @@
             if(actionIdx === 3) aiMove = {x:-1, y:0}; 
             
             if(aiMove.x !== -ai.vel.x || aiMove.y !== -ai.vel.y) ai.vel = aiMove;
-            let aiHead = { x: ai.body[0].x + ai.vel.x, y: ai.body[0].y + ai.vel.y };
+            
+            // Calculate Pre-Move Distance for Reward Shaping
+            const head = ai.body[0];
+            const oldDist = Math.abs(head.x - food.x) + Math.abs(head.y - food.y);
 
-            // Collisions
+            let aiHead = { x: ai.body[0].x + ai.vel.x, y: ai.body[0].y + ai.vel.y };
+            
+            // Calculate Post-Move Distance
+            const newDist = Math.abs(aiHead.x - food.x) + Math.abs(aiHead.y - food.y);
+
+            // 3. Collisions (Physics Engine)
             let humanCrashed = false;
             let aiCrashed = false;
 
+            // Wall Checks
             if (humanHead.x < 0 || humanHead.x >= tileCount || humanHead.y < 0 || humanHead.y >= tileCount) humanCrashed = true;
             if (aiHead.x < 0 || aiHead.x >= tileCount || aiHead.y < 0 || aiHead.y >= tileCount) aiCrashed = true;
 
+            // Body Checks (The physics still checks EVERYTHING, even if AI vision doesn't)
             for(let p of human.body) if(p.x === humanHead.x && p.y === humanHead.y) humanCrashed = true;
             for(let p of ai.body) if(p.x === humanHead.x && p.y === humanHead.y) humanCrashed = true;
-
+            
             for(let p of ai.body) if(p.x === aiHead.x && p.y === aiHead.y) aiCrashed = true;
             for(let p of human.body) if(p.x === aiHead.x && p.y === aiHead.y) aiCrashed = true;
 
+            // Head to Head
             if (humanHead.x === aiHead.x && humanHead.y === aiHead.y) {
                 humanCrashed = true;
                 aiCrashed = true;
             }
 
-            // Logic
+            // 4. Resolve & Train
+            
+            // Human
             if (humanCrashed) {
                 human.dead = true;
             } else {
@@ -268,15 +317,21 @@
                 }
             }
 
-            let reward = -0.1;
+            // AI Rewards
+            let reward = -0.05; // Small living penalty
+
+            // FIX #1: Distance Shaping Reward
+            if (newDist < oldDist) reward += 0.2; // Good! Closer!
+            if (newDist > oldDist) reward -= 0.2; // Bad! Further!
+
             if (aiCrashed) {
                 ai.dead = true;
-                reward = -10;
+                reward = -10; // Death is very bad
             } else {
                 ai.body.unshift(aiHead);
                 if (aiHead.x === food.x && aiHead.y === food.y) {
                     ai.score++;
-                    reward = 10;
+                    reward = 10; // Eating is very good
                     placeFood();
                 } else {
                     ai.body.pop();
@@ -286,27 +341,29 @@
             const stateNew = aiCrashed ? null : getAIState();
             trainAI(stateOld, actionIdx, reward, stateNew);
 
-            // Game Over & Restart
+            // 5. Game Over & Restart
             if (human.dead || ai.dead) {
                 gameRunning = false;
                 
-                // --- AUTO SAVE HERE ---
+                // FIX #4: Epsilon Decay
+                if(epsilon > 0.01) epsilon = epsilon * 0.995;
+                epsilonDisplay.innerText = `Randomness: ${(epsilon*100).toFixed(1)}%`;
+
                 saveBrain();
-                // ---------------------
 
                 let msg = "";
                 if (human.dead && ai.dead) {
-                    msg = "DRAW! Double KO!";
+                    msg = "DRAW!";
                     statusMsg.style.color = "#f39c12";
                 } else if (human.dead) {
-                    msg = "AI WINS! You died.";
+                    msg = "AI WINS!";
                     statusMsg.style.color = "#c0392b";
                 } else if (ai.dead) {
-                    msg = "YOU WIN! AI died.";
+                    msg = "YOU WIN!";
                     statusMsg.style.color = "#27ae60";
                 }
                 statusMsg.innerText = msg;
-                setTimeout(restartGame, 1500); 
+                setTimeout(restartGame, 1000); 
             }
 
             draw();
@@ -324,14 +381,17 @@
             ctx.fillStyle = '#34495e';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
 
+            // Food
             ctx.fillStyle = '#f1c40f';
             ctx.beginPath();
             ctx.arc((food.x * gridSize) + gridSize/2, (food.y * gridSize) + gridSize/2, gridSize/2 - 2, 0, Math.PI*2);
             ctx.fill();
 
+            // Human
             ctx.fillStyle = '#2ecc71';
             for(let p of human.body) ctx.fillRect(p.x * gridSize + 1, p.y * gridSize + 1, gridSize - 2, gridSize - 2);
 
+            // AI
             ctx.fillStyle = '#e74c3c';
             for(let p of ai.body) ctx.fillRect(p.x * gridSize + 1, p.y * gridSize + 1, gridSize - 2, gridSize - 2);
         }
@@ -346,12 +406,12 @@
             human.vel = {x: 1, y: 0};
             human.nextVel = {x: 1, y: 0};
             human.dead = false;
-            human.score = 0; // Reset score per round
+            human.score = 0; 
 
             ai.body = [{x: tileCount - 3, y: tileCount - 3}];
             ai.vel = {x: -1, y: 0};
             ai.dead = false;
-            ai.score = 0; // Reset score per round
+            ai.score = 0; 
 
             gameRunning = true;
             statusMsg.innerText = "GO!";
@@ -359,33 +419,33 @@
             placeFood();
         }
 
-        // --- SAVE/LOAD SYSTEM ---
-        
         function saveBrain() {
-            // This saves quietly without alerting the user
             localStorage.setItem(STORAGE_KEY, JSON.stringify(qTable));
-            // console.log("Auto-saved brain");
+            localStorage.setItem(STORAGE_KEY + '_epsilon', epsilon);
         }
 
         function loadBrain() {
             const saved = localStorage.getItem(STORAGE_KEY);
+            const savedEpsilon = localStorage.getItem(STORAGE_KEY + '_epsilon');
             if(saved) {
                 qTable = JSON.parse(saved);
-                console.log("Brain loaded from storage");
+                if(savedEpsilon) epsilon = parseFloat(savedEpsilon);
+                epsilonDisplay.innerText = `Randomness: ${(epsilon*100).toFixed(1)}%`;
+                console.log("Brain loaded.");
             }
         }
 
         function wipeBrain() {
-            if(confirm("Are you sure? This will delete all AI learning and reset it to being dumb.")) {
+            if(confirm("Wipe AI memory?")) {
                 localStorage.removeItem(STORAGE_KEY);
+                localStorage.removeItem(STORAGE_KEY + '_epsilon');
                 qTable = {};
+                epsilon = 0.2;
                 restartGame();
-                alert("Memory Wiped.");
             }
         }
 
-        // --- INIT ---
-        loadBrain(); // Load immediately on startup
+        loadBrain(); 
         setInterval(update, 100);
         restartGame();
 
